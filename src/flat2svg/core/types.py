@@ -41,11 +41,13 @@ class PreprocessConfig:
 
     denoise: bool = True
     denoise_strength: int = 10
-    upscale_threshold: int = 256
-    upscale_factor: float = 2.0
+    upscale_threshold: int = 512  # Upscale images smaller than this
+    upscale_factor: float = 4.0  # More aggressive upscaling for smoother traces
     background_color: tuple[int, int, int] | None = (255, 255, 255)
     morphological_cleanup: bool = False
     kernel_size: int = 3
+    edge_smoothing: bool = True  # Apply edge smoothing before vectorization
+    edge_smooth_radius: int = 2  # Gaussian blur radius for edge smoothing
 
 
 @dataclass
@@ -75,11 +77,11 @@ class VectorizeConfig:
 
     mode: str = "spline"  # spline, polygon
     filter_speckle: int = 4
-    corner_threshold: float = 60.0
-    length_threshold: float = 4.0
-    splice_threshold: float = 45.0
+    corner_threshold: float = 120.0  # Higher = smoother curves (fewer corners detected)
+    length_threshold: float = 6.0  # Higher = longer minimum segments
+    splice_threshold: float = 90.0  # Higher = more segments merged into curves
     path_precision: int = 8
-    max_iterations: int = 10
+    max_iterations: int = 20  # More refinement passes for smoother results
 
 
 @dataclass
@@ -115,29 +117,52 @@ class PipelineConfig:
 
 
 # Quality presets
+# Higher corner_threshold = smoother curves (fewer corners detected)
+# Higher splice_threshold = more segments merged into smooth curves
+# Higher max_iterations = more refinement for smoother output
 QUALITY_PRESETS: dict[str, dict] = {
     "fast": {
         "preprocess": {"denoise": False},
         "quantize": {"max_colors": 16},
-        "vectorize": {"filter_speckle": 8},
+        "vectorize": {
+            "filter_speckle": 8,
+            "corner_threshold": 90.0,
+            "splice_threshold": 60.0,
+            "max_iterations": 10,
+        },
         "optimize": {"simplify": 2.0},
     },
     "balanced": {
         "preprocess": {"denoise": True},
         "quantize": {"max_colors": 32},
-        "vectorize": {"filter_speckle": 4},
+        "vectorize": {
+            "filter_speckle": 4,
+            "corner_threshold": 120.0,
+            "splice_threshold": 90.0,
+            "max_iterations": 20,
+        },
         "optimize": {"simplify": 1.0},
     },
     "high": {
         "preprocess": {"denoise": True},
         "quantize": {"max_colors": 64},
-        "vectorize": {"filter_speckle": 2},
+        "vectorize": {
+            "filter_speckle": 2,
+            "corner_threshold": 140.0,
+            "splice_threshold": 120.0,
+            "max_iterations": 25,
+        },
         "optimize": {"simplify": 0.5},
     },
     "maximum": {
         "preprocess": {"denoise": True},
         "quantize": {"max_colors": 128},
-        "vectorize": {"filter_speckle": 1},
+        "vectorize": {
+            "filter_speckle": 1,
+            "corner_threshold": 160.0,
+            "splice_threshold": 150.0,
+            "max_iterations": 30,
+        },
         "optimize": {"simplify": 0.2},
     },
 }

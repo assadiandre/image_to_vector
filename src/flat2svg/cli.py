@@ -121,9 +121,9 @@ def convert(
         min=1,
     ),
     corner_threshold: float = typer.Option(
-        60.0,
+        120.0,
         "--corner-threshold",
-        help="Corner detection angle in degrees (higher=smoother)",
+        help="Corner detection angle in degrees (higher=smoother curves)",
         min=10.0,
         max=180.0,
     ),
@@ -149,16 +149,17 @@ def convert(
     """Convert raster images to clean SVG vector graphics."""
     # Map smoothness level to settings
     # Level 1: default, Level 2: smooth, Level 3: very smooth
+    # Higher corner_threshold = smoother curves (fewer corners detected)
+    # Higher splice_threshold = more segments merged into curves
     smoothness_settings = {
-        1: {"corner_threshold": 60, "path_precision": 3},
-        2: {"corner_threshold": 120, "path_precision": 5},
-        3: {"corner_threshold": 180, "path_precision": 6},
+        1: {"corner_threshold": 120, "splice_threshold": 90, "path_precision": 5, "max_iterations": 20},
+        2: {"corner_threshold": 150, "splice_threshold": 120, "path_precision": 6, "max_iterations": 25},
+        3: {"corner_threshold": 175, "splice_threshold": 150, "path_precision": 8, "max_iterations": 30},
     }
     settings = smoothness_settings.get(smoothness, smoothness_settings[1])
 
     # Allow manual override of corner_threshold
-    effective_corner_threshold = corner_threshold if corner_threshold != 60.0 else settings["corner_threshold"]
-    effective_path_precision = settings["path_precision"]
+    effective_corner_threshold = corner_threshold if corner_threshold != 120.0 else settings["corner_threshold"]
 
     # Build configuration
     config = PipelineConfig(
@@ -175,7 +176,9 @@ def convert(
         ),
         vectorize=VectorizeConfig(
             corner_threshold=effective_corner_threshold,
-            path_precision=effective_path_precision,
+            splice_threshold=settings["splice_threshold"],
+            path_precision=settings["path_precision"],
+            max_iterations=settings["max_iterations"],
         ),
         optimize=OptimizeConfig(
             simplify=simplify,

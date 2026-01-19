@@ -1,7 +1,6 @@
 """Pipeline orchestrator - coordinates image-to-SVG conversion using VTracer."""
 
 import re
-import tempfile
 from io import BytesIO
 from pathlib import Path
 
@@ -9,8 +8,9 @@ import numpy as np
 import vtracer
 from PIL import Image
 
-from ..core.types import PipelineConfig, PipelineResult, VectorizeConfig
+from ..core.types import PipelineConfig, PipelineResult
 from ..utils.image import load_image, save_svg
+from .preprocess import Preprocessor
 
 
 class Pipeline:
@@ -61,23 +61,18 @@ class Pipeline:
         """
         original_height, original_width = image.shape[:2]
 
-        # Handle RGBA by compositing on white background
-        if image.shape[2] == 4:
-            alpha = image[:, :, 3:4] / 255.0
-            rgb = image[:, :, :3]
-            bg_color = (255, 255, 255)
-            if background:
-                # Parse hex color
-                bg = background.lstrip('#')
-                bg_color = tuple(int(bg[i:i+2], 16) for i in (0, 2, 4))
-            bg_array = np.full_like(rgb, bg_color)
-            image = (rgb * alpha + bg_array * (1 - alpha)).astype(np.uint8)
+        # Apply preprocessing (upscaling, denoising, edge smoothing)
+        preprocessor = Preprocessor(self.config.preprocess)
+        processed = preprocessor.process(image)
+        
+        # Get processed dimensions (may be larger due to upscaling)
+        proc_height, proc_width = processed.shape[:2]
 
-        # Detect background color from corners
-        detected_bg = self._detect_background_color(image)
+        # Detect background color from corners (use processed image)
+        detected_bg = self._detect_background_color(processed)
 
         # Convert to PNG bytes for VTracer
-        pil_image = Image.fromarray(image)
+        pil_image = Image.fromarray(processed)
         buffer = BytesIO()
         pil_image.save(buffer, format='PNG')
         img_bytes = buffer.getvalue()
@@ -102,6 +97,31 @@ class Pipeline:
             path_precision=vc.path_precision,
         )
 
+        # Scale SVG back to original dimensions if we upscaled
+        # VTracer generates SVG at processed size, we need to scale viewBox to original
+        if proc_width != original_width or proc_height != original_height:
+            # Replace the viewBox and dimensions to match original size
+            # The paths will scale down proportionally, preserving smooth curves
+            svg = re.sub(
+                r'viewBox="0 0 \d+ \d+"',
+                f'viewBox="0 0 {original_width} {original_height}"',
+                svg
+            )
+            svg = re.sub(
+                r'width="\d+"',
+                f'width="{original_width}"',
+                svg
+            )
+            svg = re.sub(
+                r'height="\d+"',
+                f'height="{original_height}"',
+                svg
+            )
+            # Scale all coordinates in path data
+            scale_x = original_width / proc_width
+            scale_y = original_height / proc_height
+            svg = self._scale_svg_paths(svg, scale_x, scale_y)
+
         # Add solid background rectangle to fix cutout gaps
         bg_hex = '#{:02X}{:02X}{:02X}'.format(*detected_bg)
         bg_rect = f'<rect width="{original_width}" height="{original_height}" fill="{bg_hex}"/>\n'
@@ -121,6 +141,31 @@ class Pipeline:
             path_count=path_count,
             original_size=(original_width, original_height),
         )
+
+    def _scale_svg_paths(self, svg: str, scale_x: float, scale_y: float) -> str:
+        """Scale all path coordinates in the SVG."""
+        
+        def scale_path_d(match: re.Match) -> str:
+            """Scale coordinates within a path d attribute."""
+            d = match.group(1)
+            
+            def scale_numbers(num_match: re.Match) -> str:
+                """Scale a coordinate value."""
+                num = float(num_match.group())
+                # Apply uniform scale (use average since aspect ratio should be preserved)
+                scale = (scale_x + scale_y) / 2
+                scaled = num * scale
+                # Format nicely
+                if scaled == int(scaled):
+                    return str(int(scaled))
+                return f"{scaled:.2f}".rstrip('0').rstrip('.')
+            
+            # Scale all numbers in the path data
+            scaled_d = re.sub(r'-?\d+\.?\d*', scale_numbers, d)
+            return f'd="{scaled_d}"'
+        
+        # Find and replace all path d attributes
+        return re.sub(r'd="([^"]+)"', scale_path_d, svg)
 
     def _extract_colors(self, svg: str) -> list[tuple[int, int, int]]:
         """Extract unique colors from SVG fill attributes."""
