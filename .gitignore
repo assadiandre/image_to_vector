@@ -1,1 +1,13 @@
 .DS_Store
+
+# Ignore sample images except test_house.png
+examples/sample_images/*
+!examples/sample_images/test_house.png
+
+# Ignore images and SVGs at top level
+/*.svg
+/*.png
+/*.jpg
+/*.jpeg
+/*.gif
+/*.webp
